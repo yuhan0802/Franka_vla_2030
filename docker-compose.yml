@@ -37,6 +37,8 @@ services:
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
       - /dev:/dev
       - ./workspace/src:/ws_franka_vr/src:rw
+      - ./scripts/ensure_ros_build.sh:/usr/local/lib/franka/ensure_ros_build.sh:ro
+      - ros_build_cache:/ros_build_cache
       - ${FRANKA_LOG_ROOT:-/media/mac/Elements1/franka_vr_docker/logs}:/runtime_logs:rw
       #- ./datasets:/datasets:rw
       - ${FRANKA_DATA_ROOT:-/media/mac/Elements1}:/datasets:rw
@@ -58,3 +60,4 @@ services:
 
 volumes:
   quest_adb_keys:
+  ros_build_cache:

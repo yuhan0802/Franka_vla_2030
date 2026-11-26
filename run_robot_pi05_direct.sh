@@ -101,16 +101,16 @@ while read -r container_id; do
   esac
 done < <(docker ps -q --filter "label=com.docker.compose.project.working_dir=$(pwd)" --filter "label=com.docker.compose.oneoff=True")
 
-docker compose -f docker-compose.yml -f docker-compose.pi05.yml run --rm \
+export FRANKA_ROS_IMAGE_ID="$(docker image inspect franka-vr:humble --format "{{.Id}}")"
+
+docker compose -f docker-compose.yml -f docker-compose.pi05.yml run --rm -e FRANKA_ROS_IMAGE_ID \
   -v "$log_dir:/pi05_logs" -e ROS_LOG_DIR=/pi05_logs/ros \
   -e "PI05_COMPANION_CPUS=$NON_CONTROL_CPUS" \
   franka_robot bash -lc '
     set -eo pipefail
     source /opt/ros/humble/setup.bash
     cd /ws_franka_vr
-    flock /ws_franka_vr/.colcon-build.lock colcon build --symlink-install --cmake-force-configure \
-      --packages-select franka_robot_state_broadcaster franka_vr 2>&1 | tee /pi05_logs/build.log
-    source install/setup.bash
+    source /usr/local/lib/franka/ensure_ros_build.sh 2> >(tee /pi05_logs/build.log >&2)
     exec taskset -c "$PI05_COMPANION_CPUS" ros2 launch franka_vr franka_pi05_direct_velocity.launch.py \
       robot_ip:="'"$ROBOT_IP"'" use_fake_hardware:="'"$fake"'" fake_sensor_commands:="'"$fake"'" armed:="'"$armed"'" load_gripper:="'"$load_gripper"'" \
       max_joint_velocity:="'"${PI05_DIRECT_MAX_VELOCITY:-0.6}"'" \

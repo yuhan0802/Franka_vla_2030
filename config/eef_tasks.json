@@ -1823,7 +1823,7 @@
       },
       "runtime": {
         "chunk_mode": "rtc",
-        "execute_horizon": 12,
+        "execute_horizon": 15,
         "rtc_blend_steps": 4,
         "rtc_observe_after": 6,
         "feedback_stale_action": "hold",

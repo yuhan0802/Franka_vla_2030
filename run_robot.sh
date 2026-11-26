@@ -136,13 +136,13 @@ docker run --rm --privileged --pid host \
     done < <(grep -E "$NON_FCI_IRQ_PATTERN" /proc/interrupts | cut -d: -f1 | tr -d " ")
   '
 
-docker compose run --rm franka_robot bash -lc '
+export FRANKA_ROS_IMAGE_ID="$(docker image inspect franka-vr:humble --format "{{.Id}}")"
+
+docker compose run --rm -e FRANKA_ROS_IMAGE_ID franka_robot bash -lc '
   set -e
   source /opt/ros/humble/setup.bash
   cd /ws_franka_vr
-  flock /ws_franka_vr/.colcon-build.lock \
-    colcon build --symlink-install --cmake-force-configure --packages-select franka_vr
-  source install/setup.bash
+  source /usr/local/lib/franka/ensure_ros_build.sh
   # Make ros2 launch PID 1 in the container. SIGINT from the foreground
   # terminal or run_vla.sh then reaches the launch system directly instead of
   # relying on an intermediate shell to forward it.

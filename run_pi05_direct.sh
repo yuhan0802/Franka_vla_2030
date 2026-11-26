@@ -61,7 +61,7 @@ if [[ "$mode" == full-execute ]]; then
   python3 - "$full_actions" "$full_velocity" "$full_acceleration" "$full_gripper_force" <<'PY'
 import sys
 actions, velocity, acceleration, force = map(float, sys.argv[1:])
-if not (1 <= actions <= 2000): raise SystemExit("full task max_actions must be in [1, 2000]")
+if not (1 <= actions <= 3000): raise SystemExit("full task max_actions must be in [1, 3000]")
 if not (0 < velocity <= .6): raise SystemExit("full direct velocity must be in (0, 0.6] rad/s")
 if not (0 < acceleration <= 2.0): raise SystemExit("full direct acceleration must be in (0, 2.0] rad/s^2")
 if not (1 <= force <= 30): raise SystemExit("full task gripper force must be in [1, 30] N")
@@ -219,6 +219,7 @@ else
   adapter_flags=(--execute --confirm-real-robot DIRECT_JOINT_VELOCITY_PI05
     --prediction-horizon "${PI05_DIRECT_PREDICTION_HORIZON:-16}"
     --execute-horizon "${PI05_DIRECT_EXECUTE_HORIZON:-16}"
+    --tail-after-closes "${PI05_DIRECT_TAIL_AFTER_CLOSES:-0}"
     --velocity-scale "${PI05_DIRECT_VELOCITY_SCALE:-1.0}"
     --chunk-mode "${PI05_DIRECT_CHUNK_MODE:-serial}"
     --rtc-blend-steps "${PI05_DIRECT_RTC_BLEND_STEPS:-4}"

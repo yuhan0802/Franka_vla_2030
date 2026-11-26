@@ -13,6 +13,7 @@ import concurrent.futures
 import functools
 import json
 import math
+import os
 import sys
 import threading
 import time
@@ -136,6 +137,10 @@ class DirectAdapter(Node):
         self.gripper_feedback_open_width = args.gripper_feedback_open_width
         self.gripper_candidate_closed: Optional[bool] = None
         self.gripper_candidate_count = 0
+        # Tail mode: after N gripper closes, stop replanning early and play
+        # whole prediction chunks so a single plan runs to completion.
+        self.gripper_close_count = 0
+        self.tail_mode = False
         self.log_file = open(args.jsonl_log, "a", buffering=1) if args.jsonl_log else None
         for key, topic in (("left", args.left_image_topic), ("wrist", args.wrist_image_topic)):
             self.create_subscription(Image, topic, functools.partial(self.image_cb, key), qos_profile_sensor_data)
@@ -277,7 +282,7 @@ class DirectAdapter(Node):
             stamps.append(self.gripper_time)
         # RTC observes while a chunk is still running, so the freshness gate
         # only applies to the serial loop that waits between chunks.
-        fresh_after = 0.0 if getattr(self.args, "chunk_mode", "serial") == "rtc" else self.need_fresh_after
+        fresh_after = 0.0 if self.chunk_mode() == "rtc" else self.need_fresh_after
         if min(stamps) <= fresh_after or now - min(stamps) > self.args.max_observation_age:
             self.observation_blocker = (
                 f"waiting for fresh feedback/images: joint_age={now-self.joint_time:.2f}s "
@@ -302,8 +307,11 @@ class DirectAdapter(Node):
                 )], np.float32),
                 "prompt": self.args.instruction}
 
+    def chunk_mode(self) -> str:
+        return "serial" if self.tail_mode else getattr(self.args, "chunk_mode", "serial")
+
     def accept_chunk(self, chunk: Any, latency: float) -> None:
-        if getattr(self.args, "chunk_mode", "serial") != "rtc":
+        if self.chunk_mode() != "rtc":
             self.queue.replace(chunk)
             return
         rows = validate_action_chunk(chunk)
@@ -354,7 +362,7 @@ class DirectAdapter(Node):
                 self.finished = True
             return
         if self.args.execute and self.executed >= self.args.max_actions: return
-        if self.args.execute and getattr(self.args, "chunk_mode", "serial") == "rtc":
+        if self.args.execute and self.chunk_mode() == "rtc":
             # Submit early enough that the answer lands before the queue drains,
             # then blend the overlap instead of stopping at the chunk boundary.
             lead = int(math.ceil(self.latency_estimate * self.args.action_hz)) + getattr(self.args, "rtc_blend_steps", 4)
@@ -445,6 +453,16 @@ class DirectAdapter(Node):
             self.args.gripper_closed_width if close
             else getattr(self, "gripper_command_open_width", self.args.gripper_open_width))
         if close:
+            self.gripper_close_count += 1
+            if (self.args.tail_after_closes > 0 and not self.tail_mode
+                    and self.gripper_close_count >= self.args.tail_after_closes):
+                self.tail_mode = True
+                self.queue = RecedingHorizonBuffer(self.args.prediction_horizon)
+                self.log("tail_mode", closes=self.gripper_close_count,
+                         execute_horizon=self.args.prediction_horizon)
+                self.get_logger().warning(
+                    f"tail mode ON after {self.gripper_close_count} gripper closes: "
+                    f"full {self.args.prediction_horizon}-step chunks, no early replanning")
             goal = Grasp.Goal(); goal.width = target_width; goal.speed = self.args.gripper_speed
             goal.force = self.args.gripper_force
             goal.epsilon.inner = self.args.gripper_epsilon_inner
@@ -606,6 +624,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--gripper-transition-min-frames", type=int, default=4,
                         help="require this many consecutive policy frames before changing gripper state")
     parser.add_argument("--gripper-speed", type=float, default=.04); parser.add_argument("--gripper-force", type=float, default=10.)
+    parser.add_argument("--tail-after-closes", type=int,
+                        default=int(os.environ.get("PI05_DIRECT_TAIL_AFTER_CLOSES", "0")),
+                        help="after this many gripper closes execute whole prediction chunks without early replanning; 0 disables")
     parser.add_argument("--chunk-mode", choices=("serial", "rtc"), default="serial",
                         help="serial stops between chunks; rtc observes early and blends the hand-over")
     parser.add_argument("--rtc-blend-steps", type=int, default=4,
@@ -628,9 +649,11 @@ def parse_args() -> argparse.Namespace:
         parser.error("execute-horizon must be in [1, prediction-horizon]")
     if not np.isfinite(args.velocity_scale) or not 0 < args.velocity_scale <= 1:
         parser.error("velocity-scale must be finite and in (0, 1]")
+    if args.tail_after_closes < 0:
+        parser.error("tail-after-closes must be >= 0")
     if not 1 <= args.rtc_blend_steps <= args.execute_horizon:
         parser.error("rtc-blend-steps must be in [1, execute-horizon]")
-    if not 1 <= args.max_actions <= 2000: parser.error("max-actions must be in [1, 2000]")
+    if not 1 <= args.max_actions <= 3000: parser.error("max-actions must be in [1, 3000]")
     if not np.isfinite(args.max_observation_wait) or args.max_observation_wait < 0:
         parser.error("max-observation-wait must be finite and >= 0")
     if not 0 < args.gripper_speed <= .05: parser.error("gripper-speed must be in (0, 0.05]")

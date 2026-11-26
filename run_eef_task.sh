@@ -34,6 +34,12 @@ control_flags=()
 # default, but callers must be able to run 15-predict/N-execute experiments
 # without editing the shared task registry.
 requested_execute_horizon="${EEF_EXECUTE_HORIZON:-}"
+# Per-run override for the chunking strategy: the resolved profile is the
+# default, but a caller may run prediction-15/execute-N with RTC without
+# editing the shared registry.
+requested_chunk_mode="${EEF_CHUNK_MODE:-}"
+requested_rtc_blend="${EEF_RTC_BLEND_STEPS:-}"
+requested_rtc_observe="${EEF_RTC_OBSERVE_AFTER:-}"
 python3 "$root_dir/scripts/eef_task_config.py" resolve --config "$config" \
   --task "$task_key" --model "$model_key" "${control_flags[@]}" \
   --output "$temporary/profile.json" --env-file "$temporary/env"
@@ -45,6 +51,15 @@ if [[ -n "$requested_execute_horizon" ]]; then
       echo "EEF_EXECUTE_HORIZON must be an integer in [1, 15]." >&2; exit 2; }
   export EEF_EXECUTE_HORIZON="$requested_execute_horizon"
 fi
+if [[ -n "$requested_chunk_mode" ]]; then
+  case "$requested_chunk_mode" in
+    rtc) export EEF_CHUNK_MODE=rtc ;;
+    serial) export EEF_CHUNK_MODE=serial ;;
+    *) echo "EEF_CHUNK_MODE must be serial or rtc." >&2; exit 2 ;;
+  esac
+fi
+[[ -n "$requested_rtc_blend" ]] && export EEF_RTC_BLEND_STEPS="$requested_rtc_blend"
+[[ -n "$requested_rtc_observe" ]] && export EEF_RTC_OBSERVE_AFTER="$requested_rtc_observe"
 source "$root_dir/scripts/runtime_log_root.sh" "$mode"
 
 case "$EEF_CONTROL" in
@@ -310,6 +325,10 @@ case "$start_status" in
   3)
     if [[ "$mode" == dry-run ]]; then
       echo "Pose is away from the configured training start; run would home first."
+    elif [[ "${EEF_ALLOW_START_OFFSET_I_UNDERSTAND:-}" == 1 ]]; then
+      # Explicit on-site override: start the policy from the measured pose
+      # instead of homing back to the training start.
+      printf '>>> [警告] 起始姿态偏离训练起点，已按 EEF_ALLOW_START_OFFSET_I_UNDERSTAND=1 跳过回位，直接从当前姿态执行。\n' >&2
     elif [[ "$EEF_AUTO_HOME" != true ]]; then
       echo "Pose is away from the configured training start and auto_home=false." >&2; exit 1
     else

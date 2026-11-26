@@ -133,7 +133,9 @@ run_probe() {
   if [[ ( "$checkpoint_root/$checkpoint_step" == /data/vla/checkpoints/real/task3_store_bottle_close_lid_fixed_full_fsdp8_bs32_20k/20000 ||
           "$checkpoint_root/$checkpoint_step" == /data/vla/checkpoints/task7_copper_sheet_closedness_full_fsdp8_bs32_20k/20000 ||
           "$checkpoint_root/$checkpoint_step" == /data/vla/checkpoints/real/task26_copper_sheet_black_tray_full_fsdp8_bs32_20k/20000 ||
-          "$checkpoint_root/$checkpoint_step" == /data/vla/checkpoints/real/task27_red_tube_black_tray_full_fsdp8_bs32_20k/20000 ) &&
+          "$checkpoint_root/$checkpoint_step" == /data/vla/checkpoints/real/task27_red_tube_black_tray_full_fsdp8_bs32_20k/20000 ||
+          "$checkpoint_root/$checkpoint_step" == /data/vla/checkpoints/real/task23_copper_sheet_white_beaker_leftcam_full_fsdp8_bs32_20k/20000 ||
+          "$checkpoint_root/$checkpoint_step" == /data/vla/checkpoints/real/task12_white_beaker_storage_v2_full_fsdp8_bs32_20k/20000 ) &&
         "$policy_config" == pi05_franka_tube_pick_v5_finetune ]]; then
     # Keep the zero-input warm-up diagnostic; full execution still requires live inference.
     command+=" --synthetic-gripper-diagnostic-only"

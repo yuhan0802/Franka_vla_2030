@@ -102,3 +102,7 @@ task1.sh / task2.sh / task6.sh / task0-fsp-demo*.sh
 - 开头用注释说明：做什么、会不会动机械臂、依赖哪个栈。
 - 会动机械臂的模式必须先有 dry-run 路径，且沿用现有确认令牌机制。
 - 新增或改名后更新本页。
+
+### 共享 ROS 构建缓存
+
+Pi05 Joint、Pi05 Direct 和 Ours EEF 使用 Docker 卷中的共享 ROS overlay。首次启动或 ROS 源码、镜像变化时，启动脚本构建两个 ROS 包；同一版本的后续启动直接加载产物。任务配置和模型 checkpoint 地址位于 ROS 源码目录之外，修改它们不会使缓存失效。构建失败时，启动流程会退出。
