@@ -23,6 +23,9 @@ host="${VLA_REMOTE_HOST:-10.24.116.66}"; port="${VLA_SERVER_PORT:-8094}"
 server_session="${PI05_DROID_TMUX_SESSION:-pi05-droid-66-${port}}"
 policy_host="${PI05_POLICY_CONNECT_HOST:-$host}"
 policy_port="${PI05_POLICY_CONNECT_PORT:-$port}"
+# 1 = 外部策略端 (数据集回放/自建服务): 不启动、不校验、不停止 8094 上的模型服务.
+policy_external=0
+[[ "${PI05_POLICY_EXTERNAL:-0}" == 1 ]] && policy_external=1
 task_config="${VLA_TASK_CONFIG:-$root_dir/vla_instruction_weights.json}"
 mapfile -t selected_task < <(
   python3 "$root_dir/scripts/select_vla_task.py" --config "$task_config" --instruction "$instruction"
@@ -140,7 +143,9 @@ cleanup_full_task() {
   stop_session "$camera_session" || true
   stop_session "$robot_session" || true
   stop_direct_containers
-  if [[ "$mode" == full-execute && "${PI05_DIRECT_KEEP_POLICY:-0}" != 1 ]]; then
+  if [[ "$policy_external" == 1 ]]; then
+    echo "PI05_POLICY_EXTERNAL=1: leaving the policy service untouched."
+  elif [[ "$mode" == full-execute && "${PI05_DIRECT_KEEP_POLICY:-0}" != 1 ]]; then
     "$root_dir/run_vla_pi05_droid_66.sh" stop || true
   elif [[ "$mode" == full-execute ]]; then
     echo "Keeping the verified policy service running (PI05_DIRECT_KEEP_POLICY=1)."
@@ -159,7 +164,9 @@ case "$mode" in
     stop_session "$camera_session" || failed=1; stop_session "$robot_session" || failed=1
     stop_direct_containers
     wait_direct_shutdown || failed=1
-    if [[ "${PI05_DIRECT_KEEP_POLICY:-0}" != 1 ]]; then
+    if [[ "$policy_external" == 1 ]]; then
+      echo "PI05_POLICY_EXTERNAL=1: leaving the policy service untouched."
+    elif [[ "${PI05_DIRECT_KEEP_POLICY:-0}" != 1 ]]; then
       "$root_dir/run_vla_pi05_droid_66.sh" stop || failed=1
     else
       echo "Keeping the verified policy service running (PI05_DIRECT_KEEP_POLICY=1)."
@@ -190,12 +197,20 @@ fi
 # the runtime 2 s latency gate. Run the server's robot-free synthetic probe
 # before acquiring live observations so runtime latency is measured warm.
 if [[ "$mode" != commission && "$mode" != fake-commission ]]; then
-  "$root_dir/run_vla_pi05_droid_66.sh" probe
+  if [[ "$policy_external" == 1 ]]; then
+    echo "External policy endpoint $policy_host:$policy_port (PI05_POLICY_EXTERNAL=1); skipping model service probe."
+  else
+    "$root_dir/run_vla_pi05_droid_66.sh" probe
+  fi
   # The policy consumes only the left exterior stream and the wrist stream.
   # Starting the unused right C922 as well can exhaust the shared USB 2.x bus
   # and starve the RealSense RGB stream.
   exterior_camera="${VLA_EXTERIOR_CAMERA:-left}"
-  start_session "$camera_session" "VLA_CAMERA_MODE='$camera_mode' VLA_EXTERIOR_CAMERA='$exterior_camera' ./run_vla_cameras.sh"
+  if [[ "$policy_external" == 1 ]]; then
+    echo "PI05_POLICY_EXTERNAL=1: skipping camera stack (dataset replay needs no images)."
+  else
+      start_session "$camera_session" "VLA_CAMERA_MODE='$camera_mode' VLA_EXTERIOR_CAMERA='$exterior_camera' ./run_vla_cameras.sh"
+  fi
 fi
 if [[ "$mode" == dry-run ]]; then
   start_session "$robot_session" "PI05_DIRECT_LOG_DIR='$log_dir' ./run_robot_pi05_direct.sh disarmed"

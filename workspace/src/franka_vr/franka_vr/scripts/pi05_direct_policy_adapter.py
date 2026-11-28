@@ -56,6 +56,9 @@ def _unpack(value: Dict[Any, Any]) -> Any:
     return value
 
 
+REPLAY_MODE = False
+
+
 PACK = functools.partial(msgpack.packb, default=_pack, use_bin_type=True)
 UNPACK = functools.partial(msgpack.unpackb, object_hook=_unpack, raw=False)
 
@@ -82,6 +85,11 @@ class PolicyClient:
             self.url, compression=None, open_timeout=10, close_timeout=2, max_size=None, proxy=None
         )
         metadata = UNPACK(ws.recv(timeout=10))
+        global REPLAY_MODE
+        try:
+            REPLAY_MODE = bool(metadata.get("replay") or metadata.get(b"replay"))
+        except AttributeError:
+            REPLAY_MODE = False
         if not isinstance(metadata, dict):
             ws.close(); raise RuntimeError("policy metadata is not a mapping")
         self.websocket = ws
@@ -203,9 +211,17 @@ class DirectAdapter(Node):
                 self.gripper_command_open_width = self.args.gripper_open_width
                 self.gripper_feedback_open_width = self.args.gripper_open_width
             else:
-                raise RuntimeError(
-                    f"gripper is not fully open at startup: width={width:.4f}m; "
-                    "run ./homing.sh and restart")
+                if REPLAY_MODE:
+                    coordinate = "standard"
+                    self.gripper_command_open_width = width
+                    self.gripper_feedback_open_width = width
+                    self.get_logger().warning(
+                        f"replay: gripper not fully open at startup (width={width:.4f}m); "
+                        "using the current width as the open reference.")
+                else:
+                    raise RuntimeError(
+                        f"gripper is not fully open at startup: width={width:.4f}m; "
+                        "run ./homing.sh and restart")
             self.gripper_feedback_upper_reference = (
                 self.args.gripper_max_plausible_width if coordinate == "standard" else raw_open
             )
@@ -268,6 +284,21 @@ class DirectAdapter(Node):
 
     def observation(self) -> Optional[Dict[str, Any]]:
         now = time.monotonic()
+        if self.args.ignore_images or REPLAY_MODE:
+            # dataset replay has no cameras: keep zero images with fresh stamps
+            if getattr(self, "_zero_images", None) is None:
+                self._zero_images = {key: np.zeros((256, 256, 3), np.uint8) for key in ("left", "wrist")}
+            self.images = self._zero_images
+            self.image_times = {"left": now, "wrist": now}
+        if REPLAY_MODE:
+            # dataset replay: policy input is ignored, never block on sensors
+            return {
+                "observation/exterior_image_1_left": self.images["left"].copy(),
+                "observation/wrist_image_left": self.images["wrist"].copy(),
+                "observation/joint_position": np.zeros(7, np.float32),
+                "observation/gripper_position": np.zeros(1, np.float32),
+                "prompt": self.args.instruction,
+            }
         if set(self.images) != {"left", "wrist"}:
             self.observation_blocker = "missing camera images: " + ", ".join(sorted({"left", "wrist"} - set(self.images)))
             return None
@@ -595,6 +626,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--server-host", default="10.24.116.66"); parser.add_argument("--server-port", type=int, default=8094)
     parser.add_argument("--instruction", default="put the red test tube into the red basket")
     parser.add_argument("--left-image-topic", default="/camera_left/image_rect")
+    parser.add_argument("--ignore-images", action="store_true",
+                        help="dataset replay: ignore camera topics, feed zero images")
     parser.add_argument("--wrist-image-topic", default="/camera/camera_front/color/image_raw")
     parser.add_argument("--action-hz", type=float, default=15.0)
     parser.add_argument("--prediction-horizon", type=int, default=16)
